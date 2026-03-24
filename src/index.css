@@ -1,0 +1,66 @@
+:root {
+  --bg-primary: #0a0b0e;
+  --bg-secondary: #0f1117;
+  --bg-panel: #13151c;
+  --bg-elevated: #1a1d27;
+  --border: #1f2335;
+  --border-bright: #2d3252;
+  --accent: #4f7cff;
+  --accent-dim: rgba(79, 124, 255, 0.15);
+  --accent-glow: rgba(79, 124, 255, 0.3);
+  --green: #3ddc97;
+  --green-dim: rgba(61, 220, 151, 0.12);
+  --orange: #ff9f43;
+  --red: #ff6b6b;
+  --yellow: #ffd93d;
+  --text-primary: #e8eaf0;
+  --text-secondary: #6b7280;
+  --text-muted: #3d4259;
+  --font-mono: 'IBM Plex Mono', monospace;
+  --font-sans: 'DM Sans', sans-serif;
+
+  --node-customer: #4f7cff;
+  --node-salesorder: #3ddc97;
+  --node-delivery: #ff9f43;
+  --node-invoice: #ff6b6b;
+  --node-journal: #c084fc;
+  --node-product: #ffd93d;
+  --node-plant: #67e8f9;
+  --node-payment: #fb7185;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body, #root {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+body {
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+}
+
+::-webkit-scrollbar {
+  width: 4px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-bright);
+  border-radius: 2px;
+}
+
+button {
+  cursor: pointer;
+  font-family: var(--font-sans);
+}
