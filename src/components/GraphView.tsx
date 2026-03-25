@@ -1,10 +1,11 @@
-import { useRef, useCallback, useEffect, useState, useMemo } from 'react'
+import { useRef, useCallback, useEffect, useState } from 'react'
 import ForceGraph2D from 'react-force-graph-2d'
 import type { GraphData, GraphNode } from '../lib/buildGraph'
 
 interface Props {
   data: GraphData
   highlightIds?: string[]
+  highlightSummary?: string        // ← the full chat response text from App
   onNodeClick?: (node: GraphNode) => void
 }
 
@@ -19,9 +20,8 @@ function getNodeSize(node: GraphNode): number {
   return sizes[node.label] ?? 2
 }
 
-function getNodeColor(node: GraphNode, isHighlighted: boolean, isDimmed: boolean): string {
+function getNodeColor(node: GraphNode, isDimmed: boolean): string {
   if (isDimmed) return '#d1d9ee'
-  if (isHighlighted) return '#ef4444'
   const colors: Record<string, string> = {
     Customer: '#1d4ed8', SalesOrder: '#dc2626', Delivery: '#ea580c',
     Invoice: '#dc2626', Product: '#dc2626', Plant: '#1d4ed8',
@@ -33,192 +33,197 @@ function getNodeColor(node: GraphNode, isHighlighted: boolean, isDimmed: boolean
   return colors[node.label] ?? '#dc2626'
 }
 
-// ── Stable mode constants — never inline `() => 'replace'` as a prop ──
+// Unique blink color — lime, not present anywhere in the graph palette
+const BLINK_COLOR = '#aaff00'
+
 const REPLACE_MODE = 'replace' as const
 const linkMode = () => REPLACE_MODE
 const nodeMode = () => REPLACE_MODE
 
-export default function GraphView({ data, highlightIds = [], onNodeClick }: Props) {
+export default function GraphView({ data, highlightIds = [], highlightSummary = '', onNodeClick }: Props) {
   const fgRef = useRef<any>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const [dimensions, setDimensions] = useState({ width: 800, height: 600 })
   const [selectedNode, setSelectedNode] = useState<GraphNode | null>(null)
+  const [popupVisible, setPopupVisible] = useState(false)
 
-  // ── All mutable state lives in refs — zero re-renders from hover/highlight ──
+  // All mutable state in refs → zero re-renders during animation
   const hoveredNodeRef = useRef<GraphNode | null>(null)
   const selectedNodeRef = useRef<GraphNode | null>(null)
   const highlightSetRef = useRef<Set<string>>(new Set())
   const hasHighlightRef = useRef(false)
+  const blinkPhaseRef = useRef(0)
+  const rafRef = useRef<number | null>(null)
 
-  // Keep refs in sync with props/state
+  // Sync highlight set + start/stop blink RAF
   useEffect(() => {
     highlightSetRef.current = new Set(highlightIds)
     hasHighlightRef.current = highlightIds.length > 0
+
+    if (highlightIds.length > 0) {
+      setPopupVisible(true)
+
+      let startTs: number | null = null
+      const PERIOD = 900
+
+      const tick = (ts: number) => {
+        if (startTs === null) startTs = ts
+        const t = ((ts - startTs) % PERIOD) / PERIOD
+        blinkPhaseRef.current = Math.sin(t * Math.PI * 2) * 0.5 + 0.5
+        fgRef.current?.refresh?.()
+        rafRef.current = requestAnimationFrame(tick)
+      }
+
+      if (rafRef.current) cancelAnimationFrame(rafRef.current)
+      rafRef.current = requestAnimationFrame(tick)
+    } else {
+      setPopupVisible(false)
+      if (rafRef.current) { cancelAnimationFrame(rafRef.current); rafRef.current = null }
+      blinkPhaseRef.current = 0
+    }
+
+    return () => { if (rafRef.current) cancelAnimationFrame(rafRef.current) }
   }, [highlightIds])
 
-  // ── Resize observer ──
+  // Resize observer
   useEffect(() => {
     if (!containerRef.current) return
     const ro = new ResizeObserver(entries => {
-      for (const e of entries) {
+      for (const e of entries)
         setDimensions({ width: e.contentRect.width, height: e.contentRect.height })
-      }
     })
     ro.observe(containerRef.current)
     return () => ro.disconnect()
   }, [])
 
-  // ── Force layout — only reheat when data actually changes ──
+  // Force layout reheat on data change
   useEffect(() => {
     if (!fgRef.current) return
-    const fg = fgRef.current
-    fg.d3Force('charge')?.strength(-250)
-    fg.d3Force('link')?.distance(80).strength(0.5)
-    fg.d3Force('center')?.strength(0.02)
-    fg.d3ReheatSimulation()
+    fgRef.current.d3Force('charge')?.strength(-250)
+    fgRef.current.d3Force('link')?.distance(80).strength(0.5)
+    fgRef.current.d3Force('center')?.strength(0.02)
+    fgRef.current.d3ReheatSimulation()
   }, [data])
 
-  // ── Edge painter — stable ref, reads everything via refs ──
+  // ── Edge painter ──────────────────────────────────────────────────────────
   const linkCanvasObject = useCallback((link: any, ctx: CanvasRenderingContext2D) => {
     const src = link.source
     const tgt = link.target
+    if (!src || !tgt || typeof src !== 'object' || typeof tgt !== 'object'
+      || src.x == null || tgt.x == null) return
 
-    if (
-      !src || !tgt ||
-      typeof src !== 'object' || typeof tgt !== 'object' ||
-      src.x == null || src.y == null ||
-      tgt.x == null || tgt.y == null
-    ) return
-
-    const hasHighlight = hasHighlightRef.current
-    const highlightSet = highlightSetRef.current
-    const isLinkHighlighted = hasHighlight && (highlightSet.has(src.id) || highlightSet.has(tgt.id))
+    const hasHL = hasHighlightRef.current
+    const hlSet = highlightSetRef.current
+    const isHL  = hasHL && (hlSet.has(src.id) || hlSet.has(tgt.id))
+    const phase = blinkPhaseRef.current
 
     ctx.save()
-
-    // Edge line
     ctx.beginPath()
     ctx.moveTo(src.x, src.y)
     ctx.lineTo(tgt.x, tgt.y)
-    ctx.strokeStyle = isLinkHighlighted ? '#ef4444' : '#93c5fd'
-    ctx.lineWidth = isLinkHighlighted ? 1.5 : 0.8
-    ctx.globalAlpha = isLinkHighlighted ? 0.9 : hasHighlight ? 0.25 : 0.65
+    ctx.strokeStyle = isHL ? BLINK_COLOR : '#93c5fd'
+    ctx.lineWidth   = isHL ? 1.5 : 0.8
+    ctx.globalAlpha = isHL ? 0.35 + phase * 0.55 : hasHL ? 0.18 : 0.65
     ctx.stroke()
 
-    // Arrowhead
-    const dx = tgt.x - src.x
-    const dy = tgt.y - src.y
+    const dx = tgt.x - src.x, dy = tgt.y - src.y
     const len = Math.sqrt(dx * dx + dy * dy)
     if (len > 0) {
-      const ux = dx / len
-      const uy = dy / len
-      const tgtSize = getNodeSize(tgt as GraphNode)
-      const tipX = tgt.x - ux * (tgtSize + 1)
-      const tipY = tgt.y - uy * (tgtSize + 1)
-      const arrowLen = 4
-      const arrowWidth = 2
-
+      const ux = dx / len, uy = dy / len
+      const tip = getNodeSize(tgt as GraphNode) + 1
+      const tx = tgt.x - ux * tip, ty = tgt.y - uy * tip
       ctx.beginPath()
-      ctx.moveTo(tipX, tipY)
-      ctx.lineTo(tipX - arrowLen * ux + arrowWidth * uy, tipY - arrowLen * uy - arrowWidth * ux)
-      ctx.lineTo(tipX - arrowLen * ux - arrowWidth * uy, tipY - arrowLen * uy + arrowWidth * ux)
+      ctx.moveTo(tx, ty)
+      ctx.lineTo(tx - 4 * ux + 2 * uy, ty - 4 * uy - 2 * ux)
+      ctx.lineTo(tx - 4 * ux - 2 * uy, ty - 4 * uy + 2 * ux)
       ctx.closePath()
-      ctx.fillStyle = isLinkHighlighted ? '#ef4444' : '#93c5fd'
-      ctx.globalAlpha = isLinkHighlighted ? 0.9 : hasHighlight ? 0.25 : 0.65
+      ctx.fillStyle   = isHL ? BLINK_COLOR : '#93c5fd'
+      ctx.globalAlpha = isHL ? 0.35 + phase * 0.55 : hasHL ? 0.18 : 0.65
       ctx.fill()
     }
-
     ctx.restore()
-  }, []) // ← empty deps: function identity NEVER changes
+  }, [])
 
-  // ── Node painter — stable ref, reads everything via refs ──
+  // ── Node painter ──────────────────────────────────────────────────────────
   const nodeCanvasObject = useCallback((node: any, ctx: CanvasRenderingContext2D, globalScale: number) => {
     const n = node as GraphNode & { x: number; y: number }
-    const hasHighlight = hasHighlightRef.current
-    const highlightSet = highlightSetRef.current
-    const isHighlighted = hasHighlight && highlightSet.has(n.id)
-    const isDimmed = hasHighlight && !highlightSet.has(n.id)
+    const hasHL    = hasHighlightRef.current
+    const hlSet    = highlightSetRef.current
+    const isHL     = hasHL && hlSet.has(n.id)
+    const isDimmed = hasHL && !hlSet.has(n.id)
     const isSelected = selectedNodeRef.current?.id === n.id
-    const isHovered = hoveredNodeRef.current?.id === n.id
+    const isHovered  = hoveredNodeRef.current?.id === n.id
+    const phase    = blinkPhaseRef.current
 
-    const baseSize = getNodeSize(n)
-    const size = isHighlighted || isSelected ? baseSize * 1.4 : isHovered ? baseSize * 1.2 : baseSize
-    const color = getNodeColor(n, isHighlighted, isDimmed)
+    const base = getNodeSize(n)
+    const size = isSelected ? base * 1.4 : isHovered ? base * 1.2 : base
 
-    if (isHighlighted) {
+    // Blinking halo
+    if (isHL) {
       ctx.beginPath()
-      ctx.arc(n.x, n.y, size + 6, 0, 2 * Math.PI)
-      ctx.fillStyle = 'rgba(239,68,68,0.12)'
+      ctx.arc(n.x, n.y, size + 7 + phase * 3, 0, 2 * Math.PI)
+      ctx.fillStyle = BLINK_COLOR
+      ctx.globalAlpha = 0.07 + phase * 0.16
       ctx.fill()
+
       ctx.beginPath()
-      ctx.arc(n.x, n.y, size + 3, 0, 2 * Math.PI)
-      ctx.fillStyle = 'rgba(239,68,68,0.22)'
+      ctx.arc(n.x, n.y, size + 3 + phase * 1.5, 0, 2 * Math.PI)
+      ctx.fillStyle = BLINK_COLOR
+      ctx.globalAlpha = 0.14 + phase * 0.28
       ctx.fill()
+
+      ctx.globalAlpha = 1
     }
 
+    // Node body
+    ctx.globalAlpha = isDimmed ? 0.28 : 1
     ctx.beginPath()
     ctx.arc(n.x, n.y, size, 0, 2 * Math.PI)
-    ctx.fillStyle = color
+    ctx.fillStyle = isHL ? BLINK_COLOR : getNodeColor(n, isDimmed)
     ctx.fill()
+    ctx.globalAlpha = 1
 
-    if (isSelected || isHighlighted) {
+    // White ring
+    if (isSelected || isHL) {
       ctx.beginPath()
       ctx.arc(n.x, n.y, size, 0, 2 * Math.PI)
-      ctx.strokeStyle = 'white'
-      ctx.lineWidth = 1.5 / globalScale
+      ctx.strokeStyle = '#ffffff'
+      ctx.lineWidth   = isHL ? (0.8 + phase * 1.2) / globalScale : 1.5 / globalScale
+      ctx.globalAlpha = isHL ? 0.45 + phase * 0.55 : 1
       ctx.stroke()
+      ctx.globalAlpha = 1
     }
 
+    // Hover / selected label
     if (isSelected || isHovered) {
-      const label = n.name.length > 20 ? n.name.slice(0, 18) + '…' : n.name
+      const label    = n.name.length > 20 ? n.name.slice(0, 18) + '…' : n.name
       const fontSize = Math.max(9, 10 / globalScale)
-      ctx.font = `500 ${fontSize}px IBM Plex Mono`
-      ctx.textAlign = 'center'
+      ctx.font       = `500 ${fontSize}px IBM Plex Mono`
+      ctx.textAlign  = 'center'
       const tw = ctx.measureText(label).width
-      ctx.fillStyle = 'rgba(255,255,255,0.95)'
+      ctx.globalAlpha = 1
+      ctx.fillStyle   = 'rgba(255,255,255,0.95)'
       ctx.fillRect(n.x - tw / 2 - 4, n.y - size - fontSize - 6, tw + 8, fontSize + 6)
       ctx.strokeStyle = '#e2e8f0'
-      ctx.lineWidth = 0.5
+      ctx.lineWidth   = 0.5
       ctx.strokeRect(n.x - tw / 2 - 4, n.y - size - fontSize - 6, tw + 8, fontSize + 6)
-      ctx.fillStyle = '#1e293b'
+      ctx.fillStyle   = '#1e293b'
       ctx.fillText(label, n.x, n.y - size - 2)
     }
-  }, []) // ← empty deps: function identity NEVER changes
+  }, [])
 
   const handleNodeClick = useCallback((node: any) => {
     const n = node as GraphNode
     const next = selectedNodeRef.current?.id === n.id ? null : n
     selectedNodeRef.current = next
-    setSelectedNode(next) // only re-render for the detail panel UI
+    setSelectedNode(next)
     onNodeClick?.(n)
   }, [onNodeClick])
 
   const handleNodeHover = useCallback((node: any) => {
     hoveredNodeRef.current = node ?? null
-    // Force a single canvas repaint without a React re-render
     fgRef.current?.refresh?.()
   }, [])
-
-  // ── Zoom to highlighted nodes ──
-  const highlightIds_str = highlightIds.join(',')
-  useEffect(() => {
-    if (highlightIds.length === 0 || !fgRef.current) return
-    const highlighted = data.nodes.filter(n => highlightIds.includes(n.id)) as any[]
-    if (highlighted.length === 0) return
-    setTimeout(() => {
-      if (!fgRef.current) return
-      if (highlighted.length === 1) {
-        fgRef.current.centerAt(highlighted[0].x ?? 0, highlighted[0].y ?? 0, 800)
-        fgRef.current.zoom(5, 800)
-      } else {
-        const cx = highlighted.reduce((s: number, n: any) => s + (n.x ?? 0), 0) / highlighted.length
-        const cy = highlighted.reduce((s: number, n: any) => s + (n.y ?? 0), 0) / highlighted.length
-        fgRef.current.centerAt(cx, cy, 800)
-        fgRef.current.zoom(3, 800)
-      }
-    }, 600)
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [highlightIds_str, data.nodes])
 
   const handleEngineStop = useCallback(() => {
     if (!fgRef.current) return
@@ -229,64 +234,163 @@ export default function GraphView({ data, highlightIds = [], onNodeClick }: Prop
     }, 450)
   }, [])
 
+  // Strip markdown for readable plain text
+  const cleanSummary = highlightSummary
+    .replace(/```[\s\S]*?```/g, '[SQL query]')
+    .replace(/\*\*(.*?)\*\*/g, '$1')
+    .replace(/\*(.*?)\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+
+  // Node type breakdown
+  const nodeGroups = highlightIds.reduce((acc, id) => {
+    const type = id.split(':')[0]
+    acc[type] = (acc[type] ?? 0) + 1
+    return acc
+  }, {} as Record<string, number>)
+
   return (
-    <div
-      ref={containerRef}
-      style={{ width: '100%', height: '100%', position: 'relative', background: '#f8fafc' }}
-    >
-     // ONLY CHANGE: zoom disabled + zoom calls removed
+    <div ref={containerRef} style={{ width: '100%', height: '100%', position: 'relative', background: '#f8fafc' }}>
 
-<ForceGraph2D
-  ref={fgRef}
-  width={dimensions.width}
-  height={dimensions.height}
-  graphData={data}
+      <ForceGraph2D
+        ref={fgRef}
+        width={dimensions.width}
+        height={dimensions.height}
+        graphData={data}
+        nodeCanvasObject={nodeCanvasObject}
+        nodeCanvasObjectMode={nodeMode}
+        nodePointerAreaPaint={(node: any, color, ctx) => {
+          const size = getNodeSize(node as GraphNode) * 5
+          ctx.fillStyle = color
+          ctx.beginPath()
+          ctx.arc(node.x, node.y, size, 0, 2 * Math.PI)
+          ctx.fill()
+        }}
+        linkCanvasObject={linkCanvasObject}
+        linkCanvasObjectMode={linkMode}
+        backgroundColor="#f8fafc"
+        onNodeClick={handleNodeClick}
+        onNodeHover={handleNodeHover}
+        onBackgroundClick={() => { selectedNodeRef.current = null; setSelectedNode(null) }}
+        cooldownTicks={500}
+        d3AlphaDecay={0.02}
+        d3VelocityDecay={0.4}
+        onEngineStop={handleEngineStop}
+        enableZoomInteraction={false}
+      />
 
-  nodeCanvasObject={nodeCanvasObject}
-  nodeCanvasObjectMode={nodeMode}
-  nodePointerAreaPaint={(node: any, color, ctx) => {
-    const size = getNodeSize(node as GraphNode) * 5
-    ctx.fillStyle = color
-    ctx.beginPath()
-    ctx.arc(node.x, node.y, size, 0, 2 * Math.PI)
-    ctx.fill()
-  }}
+      {/* ── Response popup — top-left of graph ───────────────────────────── */}
+      {popupVisible && highlightIds.length > 0 && (
+        <div style={{
+          position: 'absolute', top: 14, left: 14,
+          width: 298,
+          background: 'rgba(9, 12, 20, 0.94)',
+          border: `1px solid ${BLINK_COLOR}50`,
+          borderRadius: 10,
+          fontFamily: 'IBM Plex Mono, monospace',
+          zIndex: 30,
+          boxShadow: `0 0 28px ${BLINK_COLOR}14, 0 8px 32px rgba(0,0,0,0.4)`,
+          backdropFilter: 'blur(10px)',
+          overflow: 'hidden',
+          animation: 'g-popup-in 0.22s cubic-bezier(.22,1,.36,1)',
+        }}>
+          <style>{`
+            @keyframes g-popup-in {
+              from { opacity: 0; transform: translateY(-8px) scale(0.97); }
+              to   { opacity: 1; transform: translateY(0) scale(1); }
+            }
+            @keyframes g-blink-pip {
+              0%, 100% { opacity: 1; box-shadow: 0 0 7px 2px ${BLINK_COLOR}cc; }
+              50%       { opacity: 0.2; box-shadow: none; }
+            }
+          `}</style>
 
-  linkCanvasObject={linkCanvasObject}
-  linkCanvasObjectMode={linkMode}
+          {/* Header */}
+          <div style={{
+            display: 'flex', alignItems: 'center', gap: 7,
+            padding: '9px 12px 8px',
+            borderBottom: `1px solid ${BLINK_COLOR}25`,
+            background: `${BLINK_COLOR}0a`,
+          }}>
+            <div style={{
+              width: 7, height: 7, borderRadius: '50%',
+              background: BLINK_COLOR, flexShrink: 0,
+              animation: 'g-blink-pip 0.9s ease-in-out infinite',
+            }} />
+            <span style={{ color: BLINK_COLOR, fontWeight: 700, fontSize: 9.5, letterSpacing: '0.1em', flex: 1 }}>
+              GRAPH RESULT
+            </span>
+            {/* Type chips */}
+            <div style={{ display: 'flex', gap: 3, flexWrap: 'wrap', justifyContent: 'flex-end', maxWidth: 140 }}>
+              {Object.entries(nodeGroups).map(([type, count]) => (
+                <span key={type} style={{
+                  background: `${BLINK_COLOR}1a`,
+                  color: BLINK_COLOR,
+                  border: `1px solid ${BLINK_COLOR}40`,
+                  borderRadius: 3, padding: '0 4px',
+                  fontSize: 8.5, fontWeight: 700,
+                }}>
+                  {type} ×{count}
+                </span>
+              ))}
+            </div>
+            <button
+              onClick={() => setPopupVisible(false)}
+              style={{
+                background: 'none', border: 'none', color: '#475569',
+                fontSize: 14, cursor: 'pointer', lineHeight: 1,
+                padding: 0, marginLeft: 2, flexShrink: 0,
+              }}
+            >×</button>
+          </div>
 
-  backgroundColor="#f8fafc"
-  onNodeClick={handleNodeClick}
-  onNodeHover={handleNodeHover}
-  onBackgroundClick={() => {
-    selectedNodeRef.current = null
-    setSelectedNode(null)
-  }}
+          {/* Response text */}
+          <div style={{
+            padding: '10px 13px 12px',
+            maxHeight: 240,
+            overflowY: 'auto',
+            color: '#94a3b8',
+            fontSize: 10.5,
+            lineHeight: 1.75,
+            whiteSpace: 'pre-wrap',
+            wordBreak: 'break-word',
+          }}>
+            {cleanSummary || '—'}
+          </div>
 
-  cooldownTicks={500}
-  d3AlphaDecay={0.02}
-  d3VelocityDecay={0.4}
-  onEngineStop={handleEngineStop}
+          {/* Footer */}
+          <div style={{
+            borderTop: `1px solid ${BLINK_COLOR}1a`,
+            padding: '6px 12px',
+            display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+            background: `${BLINK_COLOR}06`,
+          }}>
+            <span style={{ color: '#334155', fontSize: 9.5 }}>
+              {highlightIds.length} node{highlightIds.length !== 1 ? 's' : ''} highlighted
+            </span>
+            <span style={{ color: `${BLINK_COLOR}bb`, fontSize: 9.5, fontWeight: 700 }}>
+              ✦ blinking in graph
+            </span>
+          </div>
+        </div>
+      )}
 
-  // 🔥 ADDED (disable zoom)
-  enableZoomInteraction={false}
-/>
-
-      {/* Node detail panel */}
+      {/* ── Node detail panel — shifts right when popup is open ──────────── */}
       {selectedNode && (
         <div style={{
-          position: 'absolute', top: 12, left: 12,
+          position: 'absolute',
+          top: 14,
+          left: popupVisible && highlightIds.length > 0 ? 326 : 14,
           background: 'white', border: '1px solid #e2e8f0',
           borderRadius: 10, padding: '14px 16px', maxWidth: 300,
           fontFamily: 'IBM Plex Mono, monospace', fontSize: 11,
-          zIndex: 10, boxShadow: '0 4px 20px rgba(0,0,0,0.10)',
+          zIndex: 20, boxShadow: '0 4px 20px rgba(0,0,0,0.10)',
+          transition: 'left 0.2s ease',
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
-            <div style={{
-              width: 8, height: 8, borderRadius: '50%',
-              background: getNodeColor(selectedNode, false, false),
-            }} />
-            <span style={{ color: getNodeColor(selectedNode, false, false), fontWeight: 600, fontSize: 11 }}>
+            <div style={{ width: 8, height: 8, borderRadius: '50%', background: getNodeColor(selectedNode, false) }} />
+            <span style={{ color: getNodeColor(selectedNode, false), fontWeight: 600, fontSize: 11 }}>
               {selectedNode.label}
             </span>
             <button
@@ -321,25 +425,12 @@ export default function GraphView({ data, highlightIds = [], onNodeClick }: Prop
         </div>
       )}
 
-      {/* Highlight badge */}
-      {highlightIds.length > 0 && (
-        <div style={{
-          position: 'absolute', top: 12, right: 12,
-          background: 'white', border: '1px solid #fecaca',
-          borderRadius: 6, padding: '6px 12px', fontSize: 11,
-          color: '#ef4444', fontFamily: 'IBM Plex Mono, monospace',
-          boxShadow: '0 2px 8px rgba(0,0,0,0.08)',
-        }}>
-          ✦ {highlightIds.length} nodes highlighted
-        </div>
-      )}
-
-      {/* Legend */}
+      {/* ── Legend ────────────────────────────────────────────────────────── */}
       <div style={{
         position: 'absolute', bottom: 12, left: 12,
         background: 'rgba(255,255,255,0.95)', border: '1px solid #e2e8f0',
         borderRadius: 8, padding: '10px 14px',
-        display: 'flex', flexWrap: 'wrap', gap: '6px 14px', maxWidth: 400,
+        display: 'flex', flexWrap: 'wrap', gap: '6px 14px', maxWidth: 430,
         boxShadow: '0 2px 8px rgba(0,0,0,0.06)',
       }}>
         {([
@@ -347,9 +438,13 @@ export default function GraphView({ data, highlightIds = [], onNodeClick }: Prop
           ['Delivery', '#ea580c'], ['Invoice', '#dc2626'],
           ['JournalEntry', '#8b5cf6'], ['Payment', '#8b5cf6'],
           ['Product', '#dc2626'], ['Plant', '#1d4ed8'],
+          ['Highlighted', BLINK_COLOR],
         ] as [string, string][]).map(([label, color]) => (
           <div key={label} style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-            <div style={{ width: 7, height: 7, borderRadius: '50%', background: color }} />
+            <div style={{
+              width: 7, height: 7, borderRadius: '50%', background: color,
+              ...(label === 'Highlighted' ? { boxShadow: `0 0 5px ${color}99` } : {}),
+            }} />
             <span style={{ color: '#64748b', fontSize: 10, fontFamily: 'IBM Plex Mono, monospace' }}>
               {label}
             </span>
@@ -358,4 +453,4 @@ export default function GraphView({ data, highlightIds = [], onNodeClick }: Prop
       </div>
     </div>
   )
-}  
+}

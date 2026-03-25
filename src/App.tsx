@@ -9,12 +9,12 @@ export default function App() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [highlightIds, setHighlightIds] = useState<string[]>([])
+  const [highlightSummary, setHighlightSummary] = useState<string>('')
   const [loadingStep, setLoadingStep] = useState('Connecting to database…')
 
   useEffect(() => {
     async function load() {
       try {
-        // Supabase connection test
         const { data: testData, error: testError } = await supabase
           .from('business_partners')
           .select('business_partner')
@@ -38,6 +38,12 @@ export default function App() {
     }
     load()
   }, [])
+
+  // Called by ChatPanel whenever a new response arrives
+  const handleHighlight = (ids: string[], summary?: string) => {
+    setHighlightIds(ids)
+    if (summary !== undefined) setHighlightSummary(summary)
+  }
 
   const nodeTypeCounts = graphData.nodes.reduce((acc, n) => {
     acc[n.label] = (acc[n.label] ?? 0) + 1
@@ -175,7 +181,7 @@ export default function App() {
               {highlightIds.length} nodes highlighted
             </div>
             <button
-              onClick={() => setHighlightIds([])}
+              onClick={() => { setHighlightIds([]); setHighlightSummary('') }}
               style={{ background: 'none', border: 'none', color: 'var(--text-muted)', fontSize: 13, cursor: 'pointer' }}
             >×</button>
           </div>
@@ -188,11 +194,13 @@ export default function App() {
           <GraphView
             data={graphData}
             highlightIds={highlightIds}
+            highlightSummary={highlightSummary}
             onNodeClick={(node: GraphNode) => console.log('Node clicked:', node)}
           />
         </div>
         <div style={{ width: 380, flexShrink: 0 }}>
-          <ChatPanel onHighlight={setHighlightIds} />
+          {/* ChatPanel must call onHighlight(ids, summaryText) */}
+          <ChatPanel onHighlight={handleHighlight} />
         </div>
       </div>
     </div>
