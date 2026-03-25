@@ -1,75 +1,147 @@
-# React + TypeScript + Vite
+# 🧠 Graph-Based Data Modeling & LLM Query System
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+## 📌 Overview
 
-Currently, two official plugins are available:
+This project transforms fragmented business data (orders, deliveries, invoices, payments) into a **connected graph system** and enables users to query it using **natural language**.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+Instead of manually writing SQL queries, users can simply ask questions like:
 
-## React Compiler
+> “Show orders that are delivered but not invoiced”
 
-The React Compiler is enabled on this template. See [this documentation](https://react.dev/learn/react-compiler) for more information.
+The system dynamically interprets the query, fetches data from the database, and returns meaningful results along with graph visualization.
 
-Note: This will impact Vite dev & build performances.
+---
 
-## Expanding the ESLint configuration
+## ⚙️ Tech Stack
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+- **Frontend**: React + TypeScript + Vite  
+- **Backend/DB**: Supabase (PostgreSQL)  
+- **LLM**: Google Gemini API  
+- **Graph Visualization**: React Flow / Cytoscape (or your library)  
+- **AI Tooling**: Cursor, Claude  
 
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
+---
 
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
+## 🏗️ Architecture
 
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-```
+1. **Data Layer**
+   - Dataset loaded into Supabase tables:
+     - Orders
+     - Deliveries
+     - Invoices
+     - Payments
+     - Customers
+     - Products
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+2. **Graph Modeling**
+   - Nodes → Entities (Order, Invoice, Customer, etc.)
+   - Edges → Relationships:
+     - Order → Delivery  
+     - Delivery → Invoice  
+     - Invoice → Payment  
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+3. **LLM Layer**
+   - User query → Gemini API  
+   - Converts natural language → SQL query  
+   - Executes query on Supabase  
+   - Returns structured response  
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-```
+4. **Visualization Layer**
+   - Displays graph
+   - Highlights related nodes dynamically
+   - Shows popup with query results  
+
+---
+
+## 💡 Features
+
+### ✅ Graph Construction
+- Converts relational dataset into a connected graph
+- Maintains entity relationships
+
+### ✅ Natural Language Querying
+- Users can ask queries like:
+  - “Trace order lifecycle”
+  - “Find incomplete transactions”
+  - “Top products by invoices”
+
+### ✅ Graph Visualization
+- Interactive graph UI
+- Node highlighting based on query
+- Relationship exploration
+
+### ✅ Data-Backed Responses
+- No hallucination
+- All responses are grounded in Supabase data
+
+### ✅ Guardrails
+- Rejects unrelated queries
+- Restricts responses to dataset domain
+
+---
+
+## 🧪 Example Queries
+
+- Which products have the highest number of invoices?
+- Show orders that are delivered but not billed
+- Trace full flow of an invoice
+- Find missing or broken transactions
+- Show payments linked to a specific invoice
+
+---
+
+## 🧠 LLM Prompting Strategy
+
+The system uses structured prompting:
+
+- Converts user input → SQL query
+- Ensures:
+  - Only valid tables are used
+  - No irrelevant queries allowed
+- Adds guardrails like:
+
+> “Only answer questions related to the dataset. Reject others.”
+
+---
+
+## 📊 Database Design
+
+- Normalized relational schema in Supabase
+- Relationships mapped for graph traversal
+- Optimized for query generation
+
+---
+
+## 🚧 Challenges & Solutions
+
+### ❌ Challenge: Understanding dataset relationships  
+✔️ Solved by mapping entities into graph structure  
+
+### ❌ Challenge: NL → SQL accuracy  
+✔️ Used prompt constraints and schema awareness  
+
+### ❌ Challenge: Graph highlighting  
+✔️ Linked query results with node IDs dynamically  
+
+---
+
+## 🤖 AI Coding Workflow (IMPORTANT)
+
+This project was built using AI tools:
+
+- Cursor (primary development)
+- Claude (logic + debugging)
+- LLM-assisted query generation
+
+### Included:
+- Prompt iterations
+- Debugging steps
+- Query refinement process
+
+---
+
+## 🚀 How to Run
+
+```bash
+npm install
+npm run dev
